@@ -1001,6 +1001,10 @@ let teacherConfig = JSON.parse(localStorage.getItem('vqht_teacher_cfg')) || {
   schoolName: "Trường THCS Nam Đàn",
   scriptUrl: DEFAULT_SCRIPT_URL
 };
+if (!teacherConfig.scriptUrl || teacherConfig.scriptUrl.includes("AKfycbw0oMivE_Frrr")) {
+  teacherConfig.scriptUrl = DEFAULT_SCRIPT_URL;
+  localStorage.setItem('vqht_teacher_cfg', JSON.stringify(teacherConfig));
+}
 
 let sfxEnabled = true;
 let bgmEnabled = false;
@@ -1521,9 +1525,26 @@ function initApp() {
   if (player) {
     ensurePlayerTopicStats(player);
     document.getElementById('btn-continue').style.display = 'inline-flex';
-    document.getElementById('cont-name').textContent = player.name;
+    const hasPendingStage = !!localStorage.getItem(STAGE_SAVE_KEY);
+    document.getElementById('cont-name').textContent = hasPendingStage ? `${player.name} (Chơi tiếp câu dở)` : player.name;
   }
 }
+
+// Tự động lưu trạng thái và đẩy dữ liệu nếu học sinh đột ngột đóng tab / thoát trình duyệt
+window.addEventListener('pagehide', () => {
+  if (player) {
+    savePlayer();
+    saveStageProgress();
+    submitResultsToSheet(true);
+  }
+});
+
+// Tự động khôi phục ngay vào câu đang chơi dở nếu học sinh vừa thoát ra và mở lại trang
+window.addEventListener('DOMContentLoaded', () => {
+  if (player && localStorage.getItem(STAGE_SAVE_KEY)) {
+    restoreSavedStageIfAny();
+  }
+});
 
 function openNewCharModal() {
   playSoundEffect('click');
@@ -1559,6 +1580,7 @@ function createNewCharacter() {
     topicStats: {}
   };
   ensurePlayerTopicStats(player);
+  clearSavedStageState();
   savePlayer();
   closeModals();
   enterHub();
@@ -1566,7 +1588,9 @@ function createNewCharacter() {
 
 function continueGame() {
   playSoundEffect('click');
-  if (player) enterHub();
+  if (!player) return;
+  if (restoreSavedStageIfAny()) return;
+  enterHub();
 }
 
 function goHome() {
@@ -1729,6 +1753,71 @@ let stageState = {
   results: []
 };
 
+const STAGE_SAVE_KEY = 'vqht_active_stage_v1';
+
+function saveStageProgress() {
+  if (!player || !stageState || !Array.isArray(stageState.qs) || stageState.qs.length === 0) return;
+  // Nếu đã trả lời xong câu hiện tại thì lưu vị trí câu kế tiếp để khi vào lại làm tiếp ngay câu đang dở
+  const resumeIndex = stageState.answered ? (stageState.qIndex + 1) : stageState.qIndex;
+  if (resumeIndex >= stageState.qs.length || stageState.hearts <= 0) {
+    clearSavedStageState();
+    return;
+  }
+  const snapshot = {
+    playerName: player.name,
+    playerClass: player.studentClass,
+    landIdx: stageState.landIdx,
+    diff: stageState.diff,
+    mult: stageState.mult,
+    diffLabel: stageState.diffLabel,
+    qIndex: resumeIndex,
+    hearts: stageState.hearts,
+    results: stageState.results
+  };
+  localStorage.setItem(STAGE_SAVE_KEY, JSON.stringify(snapshot));
+}
+
+function clearSavedStageState() {
+  localStorage.removeItem(STAGE_SAVE_KEY);
+}
+
+function restoreSavedStageIfAny() {
+  if (!player) return false;
+  try {
+    const raw = localStorage.getItem(STAGE_SAVE_KEY);
+    if (!raw) return false;
+    const snap = JSON.parse(raw);
+    if (!snap || snap.playerName !== player.name || snap.playerClass !== player.studentClass) return false;
+    const qs = getLandQuestions(snap.landIdx, snap.diff);
+    if (!qs || snap.qIndex >= qs.length || snap.hearts <= 0) {
+      clearSavedStageState();
+      return false;
+    }
+    stageState = {
+      landIdx: snap.landIdx,
+      diff: snap.diff,
+      mult: snap.mult,
+      diffLabel: snap.diffLabel,
+      qIndex: snap.qIndex,
+      hearts: snap.hearts,
+      selectedOpt: null,
+      fillText: '',
+      hintLevel: 0,
+      answered: false,
+      results: Array.isArray(snap.results) ? snap.results : [],
+      qs: qs
+    };
+    updateHud();
+    document.getElementById('stage-title-bar').textContent = `${LANDS[stageState.landIdx].name} • ${stageState.diffLabel}`;
+    document.getElementById('q-diff-badge').textContent = stageState.diffLabel.toUpperCase();
+    showScreen('screen-quiz');
+    renderQuestion();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 function startStage(diff) {
   playSoundEffect('click');
   closeModals();
@@ -1750,6 +1839,7 @@ function startStage(diff) {
     qs: getLandQuestions(selectedLandIdx, diff)
   };
 
+  saveStageProgress();
   document.getElementById('stage-title-bar').textContent = `${LANDS[selectedLandIdx].name} • ${labelMap[diff]}`;
   document.getElementById('q-diff-badge').textContent = labelMap[diff].toUpperCase();
   showScreen('screen-quiz');
@@ -1757,7 +1847,9 @@ function startStage(diff) {
 }
 
 function exitStage() {
-  if (confirm("Em muốn tạm dừng ải này để quay về bản đồ? Tiến trình chung của nhân vật vẫn được lưu.")) {
+  saveStageProgress();
+  submitResultsToSheet(true);
+  if (confirm("Tiến trình câu đang làm và kết quả đã đạt được đã tự động lưu! Em muốn tạm dừng để quay về bản đồ chứ?")) {
     enterHub();
   }
 }
@@ -1904,6 +1996,7 @@ function useSkip() {
   player.items.skip -= 1;
   savePlayer();
   stageState.results[stageState.qIndex] = 'done';
+  saveStageProgress();
   nextQuestion();
 }
 
@@ -1913,6 +2006,7 @@ function useHeal() {
   player.items.heal -= 1;
   stageState.hearts += 1;
   savePlayer();
+  saveStageProgress();
   document.getElementById('pu-heal-count').textContent = player.items.heal;
   document.getElementById('hearts-display').textContent = '❤️'.repeat(stageState.hearts) + '🖤'.repeat(5 - stageState.hearts);
   if (stageState.hearts >= 5 || player.items.heal <= 0) document.getElementById('pu-heal').disabled = true;
@@ -2208,7 +2302,18 @@ function checkAnswer() {
   document.getElementById('res-correct-ans').innerHTML = `<b>Đáp án đúng:</b> ${correctDisplayHtml}`;
   document.getElementById('res-explanation').innerHTML = `<b>Lời giải từng bước:</b><br>${q.steps}`;
 
+  // Cập nhật sao tạm tính của vùng đất ngay theo số câu đã làm đúng để phản ánh tiến độ thực tế
+  const curCorrectInStage = stageState.results.filter(r => r === 'done').length;
+  const curStarBonus = stageState.diff === 'hard' ? 3 : (stageState.diff === 'medium' ? 2 : 1);
+  const curTotalQ = stageState.qs.length || 8;
+  const partialStars = Math.min(24, Math.round(curCorrectInStage / curTotalQ * 8 * curStarBonus));
+  if (partialStars > player.landStars[stageState.landIdx]) {
+    player.landStars[stageState.landIdx] = partialStars;
+  }
+
   savePlayer();
+  saveStageProgress();
+  submitResultsToSheet(true);
   updateHud();
   resPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
@@ -2216,13 +2321,16 @@ function checkAnswer() {
 function nextQuestion() {
   playSoundEffect('click');
   if (stageState.hearts <= 0) {
-    alert("Hiệp sĩ đã hết tim rồi! Hãy nghỉ ngơi hoặc vào Cửa hàng mua Bình hồi máu rồi thử sức lại nhé!");
+    clearSavedStageState();
+    submitResultsToSheet(true);
+    alert("Hiệp sĩ đã hết tim rồi! Kết quả các câu em đã làm vẫn được ghi nhận cho Thầy/Cô. Hãy nghỉ ngơi hoặc vào Cửa hàng mua Bình hồi máu rồi thử sức lại nhé!");
     enterHub();
     return;
   }
 
   if (stageState.qIndex + 1 < stageState.qs.length) {
     stageState.qIndex += 1;
+    saveStageProgress();
     renderQuestion();
   } else {
     finishStage();
@@ -2231,6 +2339,7 @@ function nextQuestion() {
 
 function finishStage() {
   playSoundEffect('win');
+  clearSavedStageState();
   const landIdx = stageState.landIdx;
   const correctCount = stageState.results.filter(r => r === 'done').length;
 
@@ -2305,6 +2414,7 @@ function submitResultsToSheet(isSilent = false) {
   fetch(url, {
     method: 'POST',
     mode: 'no-cors',
+    keepalive: true,
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify(payload)
   })
