@@ -984,7 +984,7 @@
     <p style="margin:0 0 10px; font-size:13px; color:#475569;">Thông tin hiển thị ở trang đầu và đường link Google Apps Script (/exec) nhận/tải điểm:</p>
     <input type="text" id="cfg-teacher" class="input-field" value="Trần Thị Thu Chẳng" placeholder="Tên giáo viên" />
     <input type="text" id="cfg-school" class="input-field" value="Trường THCS Nam Đàn" placeholder="Tên trường" />
-    <input type="text" id="cfg-script" class="input-field" value="https://script.google.com/macros/s/AKfycbyCQiEjBKpxYgIVJcndeEix5frroge97G2NHBAqF2HsKt5OxA3mnSz1dHtOvl4KhzVh/exec" placeholder="Link Google Apps Script /exec" />
+    <input type="text" id="cfg-script" class="input-field" value="https://script.google.com/macros/s/AKfycbwlZAxP4fxTuRSS-ou02lOoMay-mPSDU4DpgQfop8yYvWyaiWtjo1aqfnEqNnjniKjI/exec" placeholder="Link Google Apps Script /exec" />
     <button class="btn btn-gold" onclick="saveTeacherConfig()">Lưu cấu hình</button>
     <button class="btn" style="margin-top:8px;" onclick="closeModals()">Đóng</button>
   </div>
@@ -994,14 +994,18 @@
 // =========================================================================
 // 1. CẤU HÌNH MẶC ĐỊNH & ÂM THANH
 // =========================================================================
-const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyCQiEjBKpxYgIVJcndeEix5frroge97G2NHBAqF2HsKt5OxA3mnSz1dHtOvl4KhzVh/exec";
+const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwlZAxP4fxTuRSS-ou02lOoMay-mPSDU4DpgQfop8yYvWyaiWtjo1aqfnEqNnjniKjI/exec";
 
 let teacherConfig = JSON.parse(localStorage.getItem('vqht_teacher_cfg')) || {
   teacherName: "Trần Thị Thu Chẳng",
   schoolName: "Trường THCS Nam Đàn",
   scriptUrl: DEFAULT_SCRIPT_URL
 };
-if (!teacherConfig.scriptUrl || teacherConfig.scriptUrl.includes("AKfycbw0oMivE_Frrr")) {
+if (
+  !teacherConfig.scriptUrl ||
+  teacherConfig.scriptUrl.includes("AKfycbw0oMivE_Frrr") ||
+  teacherConfig.scriptUrl.includes("AKfycbyCQiEjBKpxYgIVJcndeEix5frroge97G2NHBAqF2HsKt5OxA3mnSz1dHtOvl4KhzVh")
+) {
   teacherConfig.scriptUrl = DEFAULT_SCRIPT_URL;
   localStorage.setItem('vqht_teacher_cfg', JSON.stringify(teacherConfig));
 }
@@ -2504,11 +2508,20 @@ function fetchTeacherResults() {
 function parseSheetRows(rows) {
   const mapByStudent = {};
   rows.forEach(r => {
-    const name = (r.tenHocSinh || r["Tên học sinh"] || r["Họ và tên"] || "").toString().trim();
+    const name = (
+      r.tenHocSinh ?? r.TenHocSinh ?? r.ten_hoc_sinh ??
+      r["Tên học sinh"] ?? r["Họ và tên"] ?? r.hoTen ?? r.name ?? ""
+    ).toString().trim();
     if (!name) return;
-    const cls = (r.lop || r["Lớp"] || "7A").toString().trim().toUpperCase();
-    const diemStr = (r.diemSo || r["Điểm số"] || "").toString();
-    const chiTietStr = (r.chiTiet || r["Chi tiết"] || "").toString();
+    const cls = (
+      r.lop ?? r.Lop ?? r["Lớp"] ?? r.class ?? "7A"
+    ).toString().trim().toUpperCase();
+    const diemStr = (
+      r.diemSo ?? r.DiemSo ?? r.diem_so ?? r["Điểm số"] ?? ""
+    ).toString();
+    const chiTietStr = (
+      r.chiTiet ?? r.ChiTiet ?? r.chi_tiet ?? r["Chi tiết"] ?? ""
+    ).toString();
 
     let stars = 0, level = 1, correct = 0, totalDone = 0, vungDatMo = 1, topicStats = {};
     const starMatch = diemStr.match(/(\d+)\s*\/\s*120/);
